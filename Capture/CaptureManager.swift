@@ -36,7 +36,7 @@ final class CaptureManager: NSObject, ObservableObject {
     private let videoDataOutput = AVCaptureVideoDataOutput()
     private let audioDataOutput = AVCaptureAudioDataOutput()
     private let sessionQueue = DispatchQueue(label: "com.sfegette.radcap.session", qos: .userInitiated)
-    private let outputQueue  = DispatchQueue(label: "com.sfegette.radcap.output",  qos: .userInitiated)
+    let outputQueue  = DispatchQueue(label: "com.sfegette.radcap.output",  qos: .userInitiated)
 
     // MARK: - Recording State (output-queue only)
 
@@ -53,6 +53,7 @@ final class CaptureManager: NSObject, ObservableObject {
     private var speechDetectionEnabled = false
 
     private var durationTimer: Timer?
+    private var currentWriter: AVAssetWriter?   // main thread only
 
     // Called on the main thread when the writer dies mid-recording.
     var onRecordingFailure: (() -> Void)?
@@ -509,11 +510,22 @@ final class CaptureManager: NSObject, ObservableObject {
 
         log.info("Writer started for \(outputFile, privacy: .public) type=\(fileType.rawValue, privacy: .public)")
 
+        beginRecording(writer: writer, videoInput: vInput, audioInput: ai, adaptor: adaptor, cropRect: cropRect)
+        updateSessionState()
+        return true
+    }
+
+    // Takes over a writer that has already started. Main thread only.
+    func beginRecording(writer: AVAssetWriter,
+                        videoInput: AVAssetWriterInput?,
+                        audioInput: AVAssetWriterInput?,
+                        adaptor: AVAssetWriterInputPixelBufferAdaptor? = nil,
+                        cropRect: CGRect = .zero) {
         outputQueue.async { [weak self] in
             guard let self else { return }
             self.assetWriter        = writer
-            self.videoWriterInput   = vInput
-            self.audioWriterInput   = ai
+            self.videoWriterInput   = videoInput
+            self.audioWriterInput   = audioInput
             self.pixelBufferAdaptor = adaptor
             self.activeCropRect     = cropRect
             self.sessionStarted     = false
@@ -521,13 +533,15 @@ final class CaptureManager: NSObject, ObservableObject {
             self.resetSpeakingState()
         }
 
+        currentWriter = writer
         isRecording = true
-        updateSessionState()
         recordingDuration = 0
         durationTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            self?.recordingDuration += 1
+            guard let self else { return }
+            self.recordingDuration += 1
+            // A writer can fail with no further samples arriving to reveal it.
+            self.outputQueue.async { self.checkWriterHealth() }
         }
-        return true
     }
 
     func stopRecording() {
@@ -705,10 +719,21 @@ final class CaptureManager: NSObject, ObservableObject {
 
     // MARK: - Writer completion (PR #24 / issue #20)
 
-    func handleFailureWhileRecording(_ writer: AVAssetWriter) {
+    // Output queue only.
+    private func checkWriterHealth() {
+        guard isRecordingInternal, let writer = assetWriter,
+              writer.status == .failed || writer.status == .cancelled else { return }
+        handleFailureWhileRecording(writer)
+    }
+
+    private func handleFailureWhileRecording(_ writer: AVAssetWriter) {
         isRecordingInternal = false
         publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording failed while writing", writer: writer, outputURL: writer.outputURL), for: writer)
-        DispatchQueue.main.async { [weak self] in self?.onRecordingFailure?() }
+        DispatchQueue.main.async { [weak self] in
+            // The user may have stopped, or started again, since this was queued.
+            guard let self, self.isRecording, self.currentWriter === writer else { return }
+            self.onRecordingFailure?()
+        }
     }
 
     func handleWriterCompletion(_ writer: AVAssetWriter?, outputURL: URL?) {
@@ -787,15 +812,20 @@ extension CaptureManager: AVCaptureVideoDataOutputSampleBufferDelegate,
             measureAudioLevel(sampleBuffer)
         }
 
-        guard isRecordingInternal,
-              let writer = assetWriter else { return }
-
-        if writer.status == .failed || writer.status == .cancelled {
-            handleFailureWhileRecording(writer)
-            return
+        if output === videoDataOutput {
+            processSample(sampleBuffer, isVideo: true)
+        } else if output === audioDataOutput {
+            processSample(sampleBuffer, isVideo: false)
         }
+    }
 
-        guard writer.status == .writing else { return }
+    // Writes one captured sample. Output queue only.
+    func processSample(_ sampleBuffer: CMSampleBuffer, isVideo: Bool) {
+        checkWriterHealth()
+        guard isRecordingInternal,
+              let writer = assetWriter,
+              writer.status == .writing else { return }
+        defer { checkWriterHealth() }   // a failed append is often the last sign of life
 
         let pts = CMSampleBufferGetPresentationTimeStamp(sampleBuffer)
 
@@ -805,7 +835,7 @@ extension CaptureManager: AVCaptureVideoDataOutputSampleBufferDelegate,
             log.info("Writer session started for \(writer.outputURL.lastPathComponent, privacy: .public) at \(CMTimeGetSeconds(pts), format: .fixed(precision: 3))s")
         }
 
-        if output === videoDataOutput {
+        if isVideo {
             guard recordingMode == .videoAndAudio,
                   let vInput = videoWriterInput,
                   vInput.isReadyForMoreMediaData else { return }
@@ -827,7 +857,7 @@ extension CaptureManager: AVCaptureVideoDataOutputSampleBufferDelegate,
                 }
             }
 
-        } else if output === audioDataOutput {
+        } else {
             guard let aInput = audioWriterInput,
                   aInput.isReadyForMoreMediaData else { return }
             if !aInput.append(sampleBuffer) {
