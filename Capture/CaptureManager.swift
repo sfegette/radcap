@@ -49,10 +49,13 @@ final class CaptureManager: NSObject, ObservableObject {
     private var activeCropRect: CGRect = .zero
     private var speakingStateInternal = false
     private var speakingHoldWorkItem: DispatchWorkItem?
-    private var writerFailureReported = false
+    private var reportedFailedWriter: AVAssetWriter?
     private var speechDetectionEnabled = false
 
     private var durationTimer: Timer?
+
+    // Called on the main thread when the writer dies mid-recording.
+    var onRecordingFailure: (() -> Void)?
 
     // MARK: - Types
 
@@ -71,7 +74,8 @@ final class CaptureManager: NSObject, ObservableObject {
 
     // MARK: - Init
 
-    override init() {
+    // Tests pass `false` to get a manager that never touches camera or microphone.
+    init(configureCapture: Bool = true) {
         super.init()
         NotificationCenter.default.addObserver(
             forName: AVCaptureSession.runtimeErrorNotification,
@@ -86,7 +90,7 @@ final class CaptureManager: NSObject, ObservableObject {
                 self?.discoverDevices()
             }
         }
-        requestPermissionsAndConfigure()
+        if configureCapture { requestPermissionsAndConfigure() }
     }
 
     // MARK: - Permissions
@@ -514,7 +518,6 @@ final class CaptureManager: NSObject, ObservableObject {
             self.activeCropRect     = cropRect
             self.sessionStarted     = false
             self.isRecordingInternal = true
-            self.writerFailureReported = false
             self.resetSpeakingState()
         }
 
@@ -552,7 +555,9 @@ final class CaptureManager: NSObject, ObservableObject {
             log.info("Stopping writer for \(outputURL?.lastPathComponent ?? "unknown", privacy: .public) status=\(self.writerStatusDescription(writer?.status), privacy: .public)")
             switch writer?.status {
             case .some(.writing):
-                writer?.finishWriting { [weak self] in self?.handleWriterCompletion(writer, outputURL: outputURL) }
+                writer?.finishWriting { [weak self] in
+                    self?.outputQueue.async { self?.handleWriterCompletion(writer, outputURL: outputURL) }
+                }
             case .some(.unknown):
                 writer?.cancelWriting()
                 self.handleWriterCompletion(writer, outputURL: outputURL)
@@ -700,21 +705,27 @@ final class CaptureManager: NSObject, ObservableObject {
 
     // MARK: - Writer completion (PR #24 / issue #20)
 
-    private func handleWriterCompletion(_ writer: AVAssetWriter?, outputURL: URL?) {
+    func handleFailureWhileRecording(_ writer: AVAssetWriter) {
+        isRecordingInternal = false
+        publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording failed while writing", writer: writer, outputURL: writer.outputURL), for: writer)
+        DispatchQueue.main.async { [weak self] in self?.onRecordingFailure?() }
+    }
+
+    func handleWriterCompletion(_ writer: AVAssetWriter?, outputURL: URL?) {
         guard let writer else { return }
         switch writer.status {
         case .completed:
             log.info("Recording finalized: \(outputURL?.lastPathComponent ?? writer.outputURL.lastPathComponent, privacy: .public) status=\(self.writerStatusDescription(writer.status), privacy: .public)")
         case .failed:
-            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording could not be saved", writer: writer, outputURL: outputURL))
+            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording could not be saved", writer: writer, outputURL: outputURL), for: writer)
         case .cancelled:
-            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording was cancelled", writer: writer, outputURL: outputURL))
+            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording was cancelled", writer: writer, outputURL: outputURL), for: writer)
         case .unknown:
-            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording stopped before the file could be finalized", writer: writer, outputURL: outputURL))
+            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording stopped before the file could be finalized", writer: writer, outputURL: outputURL), for: writer)
         case .writing:
-            publishWriterFailureIfNeeded("Recording is still writing and did not finish cleanly.")
+            publishWriterFailureIfNeeded("Recording is still writing and did not finish cleanly.", for: writer)
         @unknown default:
-            publishWriterFailureIfNeeded("Recording ended in an unknown writer state.")
+            publishWriterFailureIfNeeded("Recording ended in an unknown writer state.", for: writer)
         }
     }
 
@@ -736,9 +747,10 @@ final class CaptureManager: NSObject, ObservableObject {
         }
     }
 
-    private func publishWriterFailureIfNeeded(_ message: String) {
-        guard !writerFailureReported else { return }
-        writerFailureReported = true
+    // Once per writer, so one recording's failure never hides another's.
+    private func publishWriterFailureIfNeeded(_ message: String, for writer: AVAssetWriter) {
+        guard reportedFailedWriter !== writer else { return }
+        reportedFailedWriter = writer
         log.error("\(message)")
         DispatchQueue.main.async { [weak self] in self?.lastError = message }
     }
@@ -779,8 +791,7 @@ extension CaptureManager: AVCaptureVideoDataOutputSampleBufferDelegate,
               let writer = assetWriter else { return }
 
         if writer.status == .failed || writer.status == .cancelled {
-            isRecordingInternal = false
-            publishWriterFailureIfNeeded(writerErrorMessage(prefix: "Recording failed while writing", writer: writer, outputURL: writer.outputURL))
+            handleFailureWhileRecording(writer)
             return
         }
 
