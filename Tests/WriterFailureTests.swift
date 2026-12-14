@@ -50,27 +50,15 @@ final class WriterFailureTests: XCTestCase {
         XCTAssertTrue(manager.lastError?.contains("badappend") == true, manager.lastError ?? "nil")
     }
 
-    /// Repeated timestamps make a real H.264 writer fail on its own, after every
-    /// `append` has returned true. No sample arrives afterwards.
-    func testWriterThatFailsAfterTheLastSampleIsStillReported() throws {
-        let writer = try makeWriter(name: "nomoresamples")
-        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
-            AVVideoCodecKey: AVVideoCodecType.h264, AVVideoWidthKey: 64, AVVideoHeightKey: 64
-        ])
-        input.expectsMediaDataInRealTime = true
-        writer.add(input)
-        XCTAssertTrue(writer.startWriting())
-        manager.beginRecording(writer: writer, videoInput: input, audioInput: nil)
+    /// No sample is ever fed, so only the periodic check can notice the dead writer.
+    func testPeriodicCheckFindsADeadWriterWhenNoSamplesArrive() throws {
+        let (writer, input) = try makeAudioWriter(name: "nosamples")
+        manager.beginRecording(writer: writer, videoInput: nil, audioInput: input)
+        manager.outputQueue.sync {}
+        writer.cancelWriting()
 
-        let frame = try makeVideoSample()
-        for _ in 0..<5 {   // the fifth frame is what breaks the writer
-            manager.outputQueue.sync { manager.processSample(frame, isVideo: true) }
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-
-        waitUntilStopped(timeout: 5)
-        XCTAssertEqual(writer.status, .failed)
-        XCTAssertTrue(manager.lastError?.contains("nomoresamples") == true, manager.lastError ?? "nil")
+        waitUntilStopped()
+        XCTAssertTrue(manager.lastError?.contains("nosamples") == true, manager.lastError ?? "nil")
     }
 
     func testStaleFailureDoesNotStopTheNextRecording() throws {
@@ -89,6 +77,31 @@ final class WriterFailureTests: XCTestCase {
 
         XCTAssertTrue(manager.isRecording)
         XCTAssertEqual(second.status, .writing)
+        XCTAssertNil(manager.lastError)
+
+        manager.stopRecording()
+        XCTAssertTrue(manager.lastError?.contains("stale-first") == true, manager.lastError ?? "nil")
+    }
+
+    func testEarlierErrorIsHeldUntilTheCurrentRecordingStops() throws {
+        let earlier = try makeFailedWriter(name: "earlier")
+        let (current, input) = try makeAudioWriter(name: "current")
+        manager.outputQueue.sync { manager.handleWriterCompletion(earlier, outputURL: earlier.outputURL) }
+        // The next recording starts before that error reaches the main queue.
+        manager.beginRecording(writer: current, videoInput: nil, audioInput: input)
+        drainMainQueue()
+        XCTAssertNil(manager.lastError)
+
+        // The current recording then fails too: neither message may be lost.
+        manager.outputQueue.sync {}
+        current.cancelWriting()
+        feedAudio()
+        waitUntilStopped()
+        manager.outputQueue.sync {}
+        drainMainQueue()
+
+        XCTAssertTrue(manager.lastError?.contains("earlier") == true, manager.lastError ?? "nil")
+        XCTAssertTrue(manager.lastError?.contains("current") == true, manager.lastError ?? "nil")
     }
 
     func testEarlierWriterFailureDoesNotSuppressLaterOne() throws {
@@ -109,10 +122,11 @@ final class WriterFailureTests: XCTestCase {
         writer.cancelWriting()
         feedAudio()
         waitUntilStopped()
+        XCTAssertNotNil(manager.lastError)
         manager.lastError = nil   // user dismissed the alert
 
-        // The stop above queued completion handling for the same writer.
-        manager.outputQueue.sync {}
+        // Report the same writer again, as finalization does.
+        manager.outputQueue.sync { manager.handleWriterCompletion(writer, outputURL: writer.outputURL) }
         drainMainQueue()
 
         XCTAssertNil(manager.lastError)
@@ -172,21 +186,6 @@ final class WriterFailureTests: XCTestCase {
         CMAudioSampleBufferCreateReadyWithPacketDescriptions(
             allocator: nil, dataBuffer: try XCTUnwrap(block), formatDescription: try XCTUnwrap(format),
             sampleCount: 1024, presentationTimeStamp: .zero, packetDescriptions: nil, sampleBufferOut: &sample)
-        return try XCTUnwrap(sample)
-    }
-
-    private func makeVideoSample() throws -> CMSampleBuffer {
-        var pixels: CVPixelBuffer?
-        CVPixelBufferCreate(nil, 64, 64, kCVPixelFormatType_32BGRA, nil, &pixels)
-        var format: CMVideoFormatDescription?
-        CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: try XCTUnwrap(pixels),
-                                                     formatDescriptionOut: &format)
-        var timing = CMSampleTimingInfo(duration: CMTime(value: 1, timescale: 30),
-                                        presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
-        var sample: CMSampleBuffer?
-        CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: try XCTUnwrap(pixels),
-                                                 formatDescription: try XCTUnwrap(format),
-                                                 sampleTiming: &timing, sampleBufferOut: &sample)
         return try XCTUnwrap(sample)
     }
 

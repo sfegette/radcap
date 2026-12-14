@@ -54,6 +54,7 @@ final class CaptureManager: NSObject, ObservableObject {
 
     private var durationTimer: Timer?
     private var currentWriter: AVAssetWriter?   // main thread only
+    private var heldWriterError: String?        // main thread only
 
     // Called on the main thread when the writer dies mid-recording.
     var onRecordingFailure: (() -> Void)?
@@ -552,6 +553,10 @@ final class CaptureManager: NSObject, ObservableObject {
         durationTimer?.invalidate()
         durationTimer = nil
         isSpeaking = false
+        if let held = heldWriterError {
+            heldWriterError = nil
+            showWriterError(held)
+        }
 
         outputQueue.async { [weak self] in
             guard let self else { return }
@@ -777,7 +782,20 @@ final class CaptureManager: NSObject, ObservableObject {
         guard reportedFailedWriter !== writer else { return }
         reportedFailedWriter = writer
         log.error("\(message)")
-        DispatchQueue.main.async { [weak self] in self?.lastError = message }
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            // An earlier recording's error waits until the current one ends.
+            if self.isRecording && self.currentWriter !== writer {
+                self.heldWriterError = [self.heldWriterError, message].compactMap { $0 }.joined(separator: "\n")
+            } else {
+                self.showWriterError(message)
+            }
+        }
+    }
+
+    // Adds to an alert not yet dismissed, so one failure never replaces another.
+    private func showWriterError(_ message: String) {
+        lastError = [lastError, message].compactMap { $0 }.joined(separator: "\n")
     }
 
     // MARK: - Speaking state (PR #25 / issue #19)
