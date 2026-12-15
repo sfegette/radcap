@@ -104,6 +104,28 @@ final class WriterFailureTests: XCTestCase {
         XCTAssertTrue(manager.lastError?.contains("current") == true, manager.lastError ?? "nil")
     }
 
+    /// The earlier error is published at stop; starting again right away must not clear it.
+    func testHeldErrorSurvivesAnImmediateNewStart() throws {
+        let earlier = try makeFailedWriter(name: "survivor")
+        let (current, input) = try makeAudioWriter(name: "survivor-current")
+        manager.beginRecording(writer: current, videoInput: nil, audioInput: input)
+        manager.outputQueue.sync { manager.handleWriterCompletion(earlier, outputURL: earlier.outputURL) }
+        drainMainQueue()
+        XCTAssertNil(manager.lastError)   // still held
+        manager.stopRecording()
+        XCTAssertTrue(manager.lastError?.contains("survivor") == true, manager.lastError ?? "nil")
+
+        // Fails in preflight, so no capture hardware is touched.
+        let saved = AppSettings.shared.outputDirectory
+        defer { AppSettings.shared.outputDirectory = saved }
+        AppSettings.shared.outputDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("missing-\(UUID().uuidString)")
+        XCTAssertFalse(manager.startRecording())
+
+        XCTAssertTrue(manager.lastError?.contains("survivor") == true, manager.lastError ?? "nil")
+        XCTAssertTrue(manager.lastError?.contains("unavailable") == true, manager.lastError ?? "nil")
+    }
+
     func testEarlierWriterFailureDoesNotSuppressLaterOne() throws {
         let first = try makeFailedWriter(name: "first")
         let second = try makeFailedWriter(name: "second")

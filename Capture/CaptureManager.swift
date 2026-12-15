@@ -414,7 +414,7 @@ final class CaptureManager: NSObject, ObservableObject {
     @discardableResult
     func startRecording() -> Bool {
         guard !isRecording else { return false }
-        lastError = nil
+        // lastError is not cleared here: an earlier recording's failure must stay visible until dismissed.
 
         let sourceDims: CMVideoDimensions
         if let camera = selectedCamera {
@@ -429,7 +429,7 @@ final class CaptureManager: NSObject, ObservableObject {
         if let outputDirectoryError = Self.outputDirectoryValidationError(for: outputDirectory) {
             let message = "\(outputDirectoryError) Choose another folder in Settings."
             log.error("Output-directory preflight failed for \(outputDirectory.path, privacy: .public): \(outputDirectoryError, privacy: .public)")
-            lastError = message
+            showWriterError(message)
             return false
         }
 
@@ -441,7 +441,7 @@ final class CaptureManager: NSObject, ObservableObject {
 
         guard let writer = try? AVAssetWriter(outputURL: outputURL, fileType: fileType) else {
             log.error("AVAssetWriter init failed for \(outputFile, privacy: .public) type=\(fileType.rawValue, privacy: .public)")
-            DispatchQueue.main.async { self.lastError = "Could not create output file at \(outputURL.path)." }
+            DispatchQueue.main.async { self.showWriterError("Could not create output file at \(outputURL.path).") }
             return false
         }
 
@@ -479,7 +479,7 @@ final class CaptureManager: NSObject, ObservableObject {
 
             guard vInput != nil else {
                 log.error("writer.canAdd(video) returned false for \(outputFile, privacy: .public) type=\(fileType.rawValue, privacy: .public)")
-                DispatchQueue.main.async { self.lastError = "Could not configure video encoding for the recording." }
+                DispatchQueue.main.async { self.showWriterError("Could not configure video encoding for the recording.") }
                 return false
             }
         }
@@ -496,7 +496,7 @@ final class CaptureManager: NSObject, ObservableObject {
         ai.expectsMediaDataInRealTime = true
         guard writer.canAdd(ai) else {
             log.error("writer.canAdd(audio) returned false for \(outputFile, privacy: .public) type=\(fileType.rawValue, privacy: .public) settings=\(String(describing: aSettings), privacy: .public)")
-            DispatchQueue.main.async { self.lastError = "Could not configure audio encoding for the recording." }
+            DispatchQueue.main.async { self.showWriterError("Could not configure audio encoding for the recording.") }
             return false
         }
         writer.add(ai)
@@ -504,7 +504,7 @@ final class CaptureManager: NSObject, ObservableObject {
         guard writer.startWriting() else {
             log.error("writer.startWriting failed for \(outputFile, privacy: .public) status=\(self.writerStatusDescription(writer.status), privacy: .public) error=\(writer.error?.localizedDescription ?? "none", privacy: .public)")
             DispatchQueue.main.async {
-                self.lastError = self.writerErrorMessage(prefix: "Could not start recording", writer: writer, outputURL: outputURL)
+                self.showWriterError(self.writerErrorMessage(prefix: "Could not start recording", writer: writer, outputURL: outputURL))
             }
             return false
         }
