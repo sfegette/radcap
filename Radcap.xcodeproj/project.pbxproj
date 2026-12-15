@@ -16,6 +16,7 @@
 		422BDCD440472A754593F489 /* CountdownWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 762C0A7C6F8BFD4B32D0EE95 /* CountdownWindowController.swift */; };
 		4AB67E2AD01B1B7B45D99ED7 /* GlobalHotkeyManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C0D3492427A4E1AA062EC95 /* GlobalHotkeyManager.swift */; };
 		5E7E630E6A7766B532C20298 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = 89AB9841B3E1C5FBD8C3D142 /* Sparkle */; };
+		611BBF4C41B6D379F5E6E9BD /* WriterFailureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CA70C83F4861AC4AC9CB4DF7 /* WriterFailureTests.swift */; };
 		68AB6181074ABCF2C8F18EF2 /* RecordingFunctionalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 820E81D1B101D57B6CAB68C2 /* RecordingFunctionalTests.swift */; };
 		6A22238C8FA717488ACE31AC /* FloatingWindowController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1665DED83FC318648533AD85 /* FloatingWindowController.swift */; };
 		75B438430EAE3DCC3D5E9F66 /* RecordingHUDController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 034B0C7DD9E8B50163D41B12 /* RecordingHUDController.swift */; };
@@ -63,6 +64,7 @@
 		AC8A17E1262C679415999AA7 /* DiagnosticsReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsReport.swift; sourceTree = "<group>"; };
 		AD05FC25FF13770605826411 /* CaptureManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureManager.swift; sourceTree = "<group>"; };
 		C783FE039EB9A37221F0AA6C /* RadcapApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RadcapApp.swift; sourceTree = "<group>"; };
+		CA70C83F4861AC4AC9CB4DF7 /* WriterFailureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WriterFailureTests.swift; sourceTree = "<group>"; };
 		D2917ED29ACDFE6B5373C3B9 /* SpeedChangeOverlayController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedChangeOverlayController.swift; sourceTree = "<group>"; };
 		D37BC900AE90F35DEB4B7D0B /* AppSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppSettings.swift; sourceTree = "<group>"; };
 		E2DD148A0E58270E3FA3BD2F /* TeleprompterPillView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeleprompterPillView.swift; sourceTree = "<group>"; };
@@ -122,6 +124,7 @@
 				F12F69A9EDCBA05E54E95B59 /* AppSettingsTests.swift */,
 				79C81BF4254B528F21E0B984 /* DiagnosticsReportTests.swift */,
 				820E81D1B101D57B6CAB68C2 /* RecordingFunctionalTests.swift */,
+				CA70C83F4861AC4AC9CB4DF7 /* WriterFailureTests.swift */,
 			);
 			path = Tests;
 			sourceTree = "<group>";
@@ -272,6 +275,7 @@
 				3D64FA228734DC12B9F5D1BF /* AppSettingsTests.swift in Sources */,
 				9C364E0C9988E4BC596E0B96 /* DiagnosticsReportTests.swift in Sources */,
 				68AB6181074ABCF2C8F18EF2 /* RecordingFunctionalTests.swift in Sources */,
+				611BBF4C41B6D379F5E6E9BD /* WriterFailureTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

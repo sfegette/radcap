@@ -19,6 +19,8 @@ final class RecordingCoordinator: ObservableObject {
 
     init(captureManager: CaptureManager) {
         self.captureManager = captureManager
+        // A dead writer records nothing: leave the recording state so the user sees the error.
+        captureManager.onRecordingFailure = { [weak self] in self?.stopFlow() }
     }
 
     func startFlow() {
